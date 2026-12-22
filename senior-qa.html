@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"/><title>NexusGrid — Senior Developer Extension Q&amp;A</title><style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',sans-serif;background:#fff;color:#0f172a;font-size:10.5pt;line-height:1.58}
+@page{size:A4;margin:15mm 14mm}
+@media print{.pg{page-break-after:always}.pg:last-child{page-break-after:auto}}
+.pg{width:210mm;min-height:297mm;padding:13mm 14mm;overflow:hidden}
+.cover{background:linear-gradient(145deg,#065f46,#047857);color:#fff;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.c-eyebrow{font-size:8pt;letter-spacing:3px;text-transform:uppercase;opacity:.7}
+.c-title{font-size:20pt;font-weight:800;line-height:1.15}
+.c-sub{font-size:9.5pt;opacity:.85;margin-top:4px}
+.c-badge{display:inline-block;background:rgba(255,255,255,.2);color:#fff;font-weight:700;font-size:.75rem;padding:.3rem .8rem;border-radius:16px;border:1px solid rgba(255,255,255,.35);margin-top:6px}
+.ph{font-size:11pt;font-weight:700;color:#0f172a;border-bottom:2px solid #10b981;padding-bottom:5px;margin-bottom:14px}
+.cat{font-size:7.5pt;font-weight:700;text-transform:uppercase;letter-spacing:2px;color:#10b981;border-left:3px solid #10b981;padding-left:8px;margin:14px 0 7px}
+.qa{margin-bottom:9px;padding:9px 12px;background:#f8fafc;border-radius:6px;border-left:2px solid #e2e8f0}
+.q{font-weight:600;color:#1e293b;font-size:9.5pt;margin-bottom:5px}
+.qn{color:#10b981;font-weight:700;margin-right:3px}
+.a{color:#334155;font-size:9.5pt;line-height:1.58}
+code{font-family:'JetBrains Mono',monospace;background:#1e293b;color:#e2e8f0;padding:1px 5px;border-radius:3px;font-size:8pt}
+.warn{background:#fef9c3;border-left:3px solid #eab308;padding:7px 11px;border-radius:5px;margin:6px 0;font-size:9pt;color:#713f12}
+.info{background:#ecfdf5;border-left:3px solid #10b981;padding:7px 11px;border-radius:5px;margin:6px 0;font-size:9pt;color:#065f46}
+.callout{background:#f5f3ff;border-left:3px solid #7c3aed;padding:7px 11px;border-radius:5px;margin:6px 0;font-size:9pt;color:#3b0764}
+ul.s{margin:4px 0 4px 16px;padding:0}
+ul.s li{margin:2px 0;font-size:9pt;color:#334155}
+</style></head>
+<body>
+
+<div class="pg cover">
+  <div class="c-eyebrow">NexusGrid — Project 05 · Senior Developer Extension</div>
+  <div class="c-title">Senior-Level Interview Questions</div>
+  <div class="c-sub">Go full-stack at scale: PostgreSQL query performance, Redis caching strategies, horizontal scaling, WebSocket at 100k connections, deployment, and production incident patterns.</div>
+  <span class="c-badge">3-4yr Level · Scale &amp; Performance Focus</span>
+</div>
+
+<div class="pg">
+  <div class="ph">NexusGrid — Senior Developer Extension Q&amp;A</div>
+
+  <div class="cat">PostgreSQL Performance at Scale</div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S1.</span> NexusGrid's dashboard query is slow — 3 seconds for a page load at 50k users. How do you debug and fix it?</div>
+    <div class="a">Start with <code>EXPLAIN ANALYZE</code> on the slow query. Look for: Seq Scan on a large table (needs an index), high row estimates vs actual (statistics stale — run <code>ANALYZE</code>), nested loops with high cost (might need a join order hint or index). Common fixes: (1) Add the missing index. For a dashboard showing "posts by user in the last 30 days": <code>CREATE INDEX CONCURRENTLY idx_posts_user_created ON posts(user_id, created_at DESC)</code> — composite index covering both filter and sort. (2) Avoid N+1 queries — a loop fetching a user's follower count one by one is catastrophic. Use JOINs or batch queries. (3) Partial indexes — if 95% of queries filter on <code>active = true</code>, add <code>WHERE active = true</code> to the index. 5x smaller, 5x faster. (4) pg_stat_statements extension — shows you the top 10 slowest queries in production automatically. Enable it day one.
+    <div class="callout"><strong>3-4yr answer:</strong> "I enabled pg_stat_statements, found a query doing a sequential scan on the activity_log table (50M rows). Added a partial index on user_id WHERE created_at &gt; NOW()-30days using CREATE INDEX CONCURRENTLY (no table lock). Query time dropped from 3.2s to 45ms."</div></div>
+  </div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S2.</span> When do you add Redis caching to a Go API, and how do you handle cache invalidation correctly?</div>
+    <div class="a">Add caching when: (1) a query is expensive and called frequently (profile count, leaderboard), (2) data changes infrequently relative to reads, (3) you can tolerate slight staleness. Don't cache: write-heavy data, anything requiring strong consistency, data unique per user request. Cache invalidation patterns: (1) TTL-based — simplest. Cache user profile for 5 minutes. Stale for up to 5 minutes, no explicit invalidation needed. (2) Write-through — on every profile update, update the cache AND the DB. Consistent, but write latency increases. (3) Cache-aside with explicit invalidation — on profile update: <code>redis.Del(ctx, "user:"+userID)</code>. Next read repopulates from DB. (4) Cache tags/groups — invalidate all cache keys related to a user when any of their data changes. Implement with a Redis SET of keys to invalidate per group. The hard case: distributed cache invalidation across multiple instances. Use a Redis pub/sub channel: one instance posts an invalidation event, all instances subscribe and delete their local cache.
+    <div class="info"><strong>Cache stampede problem:</strong> When a cache key expires, 1000 requests hit the DB simultaneously. Prevention: use "probabilistic early expiry" (refresh slightly before TTL expires) or a distributed lock to let only one request regenerate the cache.</div></div>
+  </div>
+
+  <div class="cat">Horizontal Scaling</div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S3.</span> NexusGrid needs to go from 1 instance to 10. What breaks and how do you fix it?</div>
+    <div class="a">Things that break with multiple instances: (1) Session state — if sessions are stored in memory (<code>map[string]Session</code>), a user hitting Instance 2 won't find their session from Instance 1. Fix: move sessions to Redis. (2) WebSocket connections — each WS connection is pinned to an instance. If user A is on Instance 1 and user B is on Instance 3, a message from A to B never arrives. Fix: use Redis Pub/Sub as a message bus. When a message arrives on Instance 1, publish to Redis channel. Instance 3 subscribes and delivers to user B. (3) Rate limiting state — per-user rate limits stored in memory are per-instance. Fix: Redis-backed rate limiting (guide 31!). (4) File uploads — files stored on disk in /tmp are only on Instance 1. Fix: S3/R2 for all user uploads. (5) Scheduled jobs — if a cron job runs on all instances, you get duplicate emails. Fix: use Redis SETNX as a distributed lock, or a dedicated job runner (Temporal, Asynq).</div>
+  </div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S4.</span> Walk me through deploying a NexusGrid update with zero downtime. What's your rollout strategy?</div>
+    <div class="a">Zero-downtime deploy on Kubernetes: (1) Rolling update — replace pods one at a time. <code>maxUnavailable: 0</code>, <code>maxSurge: 1</code> in the deployment. Kubernetes waits for the new pod to pass health checks before removing the old one. (2) Readiness probe — the new pod must respond to <code>GET /healthz</code> with 200 before receiving traffic. This ensures the DB connection pool is initialized, migrations are run, etc. (3) Database migrations — never add a NOT NULL column without a default in the same deploy as the code change. The pattern: deploy 1 (old code + migration to add nullable column) → deploy 2 (new code that writes to the column) → deploy 3 (migration to add NOT NULL constraint). This is expand-and-contract. (4) Feature flags — deploy code disabled by default. Enable it for 1% of users via the flag, check error rates, then ramp to 100%. Roll back by turning off the flag, not a code revert.
+    <div class="warn"><strong>Never run DB migrations in the same transaction as app deployment.</strong> If the migration alters a table while the old code is running, it can cause a table lock and take down production. Run migrations separately, with backward compatibility.</div></div>
+  </div>
+
+  <div class="cat">Production Incident Patterns</div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S5.</span> At 2am, NexusGrid's error rate spikes from 0.1% to 15%. Walk me through your incident response.</div>
+    <div class="a">Incident response at 3-4yr: (1) Acknowledge — post in incident channel: "Investigating error spike at 2:03am." (2) Characterize — is it all endpoints or one? All users or a segment? Is it 5xx (server error) or 4xx (client error)? Check Grafana dashboards: error rate by endpoint, DB connection pool usage, Redis latency, pod CPU/memory. (3) Check recent changes — anything deployed in the last 2 hours? That's the most likely cause. <code>kubectl rollout history deployment/nexusgrid</code>. (4) If a deploy: rollback immediately. <code>kubectl rollout undo deployment/nexusgrid</code>. Don't debug first — restore service first, then investigate. (5) If no deploy: check DB. Is connection pool exhausted (pool_size exceeded)? Is a slow query blocking? Check <code>pg_stat_activity</code> for long-running queries. (6) Document timeline, root cause, and mitigation in a postmortem within 48 hours.
+    <div class="callout"><strong>The senior mindset:</strong> Restore service first, understand why later. A rollback that takes 2 minutes is always better than 2 hours of debugging during an incident.</div></div>
+  </div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S6.</span> How would you handle NexusGrid's database growing to 500GB? What operational concerns appear?</div>
+    <div class="a">(1) Table partitioning — the activity_log and notifications tables grow forever. Partition by month: <code>PARTITION BY RANGE (created_at)</code>. Queries with time filters only scan relevant partitions. Archiving: drop partitions older than 2 years (instant DROP, not slow DELETE). (2) Connection pooling — PostgreSQL supports ~200 max connections. With 10 app instances × 30 connections each = 300 connections, which exceeds the limit. Use PgBouncer (connection pooler) in front of Postgres. PgBouncer multiplexes 300 app connections down to 50 actual DB connections. (3) Read replicas — offload dashboard/analytics queries to a read replica. Writes go to primary, reads from replica. Propagation lag is typically &lt;100ms. Not suitable for "read your own writes" patterns. (4) Vacuum and autovacuum tuning — at high write volumes, autovacuum may not keep up with dead tuple accumulation. Monitor <code>pg_stat_user_tables.n_dead_tup</code> and tune <code>autovacuum_vacuum_scale_factor</code>.
+    <div class="info"><strong>PgBouncer is non-negotiable at scale.</strong> PostgreSQL's connection limit is a hard production constraint that trips up teams who've only ever run a single-instance app. Plan for it from day one.</div></div>
+  </div>
+
+  <div class="qa">
+    <div class="q"><span class="qn">S7.</span> A security audit finds that NexusGrid's API leaks user emails in error messages. How do you remediate this systematically?</div>
+    <div class="a">This is a PII leak via error messages — a common and serious issue. Remediation: (1) Immediate: deploy a global error middleware that sanitizes error messages before sending to the client. Never return raw error strings to users. Return a generic message + error ID: <code>{"error": "internal server error", "id": "ERR-abc123"}</code>. Log the full error server-side with the ID for debugging. (2) Audit: grep codebase for all <code>c.JSON(4xx/5xx, err.Error())</code> patterns. Replace with structured error responses. (3) Structured logging — ensure logs containing emails are tagged with <code>[PII]</code> and only accessible by engineers with data access. (4) Add integration test asserting error responses never contain @-signs or known user data patterns. This test catches regressions. (5) Rotate any tokens/secrets that may have been in error messages. Report to users if emails were exposed to other users (GDPR breach notification within 72 hours).
+    <div class="callout"><strong>Senior signal:</strong> Knowing the GDPR 72-hour breach notification requirement and treating error message leaks as a security incident (not just a bug) is the difference between junior and senior.</div></div>
+  </div>
+</div>
+</body>
+</html>
